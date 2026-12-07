@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Oblique Shock — Upstream & Downstream Streamlines (No lines below shock)</title>
+<style>
+  :root{--bg:#f0f6fb;--flow:#1f6fb2;--shock:#d9534f;--muted:#374151;--panel:#fff}
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial}
+  body{background:var(--bg);display:flex;flex-direction:column;align-items:center;padding:18px;gap:12px;color:var(--muted)}
+  .panel{width:100%;max-width:1100px;background:var(--panel);padding:14px;border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,0.08)}
+  header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  h1{font-size:1.05rem;margin:0}
+  .controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  label{font-size:0.9rem;color:var(--muted);display:flex;flex-direction:column;gap:6px}
+  input[type=range]{width:200px}
+  input[type=number]{width:84px;padding:6px;border-radius:6px;border:1px solid #d1d5db}
+  button{padding:.45rem .7rem;border-radius:6px;border:none;background:#2b6cb0;color:#fff;cursor:pointer}
+  svg{width:100%;height:560px;display:block;border-radius:6px;background:linear-gradient(180deg,#fff,#f7fbff)}
+  .muted{fill:var(--muted);font-size:12px;font-weight:600}
+  .legend{display:flex;gap:12px;margin-top:8px;align-items:center}
+  .sw{width:18px;height:10px;border-radius:2px;display:inline-block}
+  .sw.flow{background:var(--flow)}
+  .sw.shock{background:var(--shock)}
+  .note{font-size:12px;color:#6b7280;margin-top:8px}
+</style>
+</head>
+<body>
+  <div class="panel" role="region" aria-label="Oblique shock visualizer">
+    <header>
+      <h1>Oblique Shock — Upstream & Downstream Streamlines</h1>
+      <div class="controls" aria-hidden="false">
+        <label>
+          Deflection θ (deg)
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="thetaRange" type="range" min="0" max="30" value="10" step="0.1">
+            <input id="thetaNum" type="number" min="0" max="30" value="10" step="0.1">
+          </div>
+        </label>
+
+        <label>
+          Upstream Mach M
+          <input id="M" type="number" step="0.1" min="1.01" value="2.5" />
+        </label>
+
+        <label>
+          Gamma γ
+          <input id="gamma" type="number" step="0.01" min="1.01" value="1.4" />
+        </label>
+
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <label>
+            β (deg) computed
+            <input id="betaNum" type="number" readonly value="30" />
+          </label>
+          <div style="display:flex;gap:8px;align-items:center">
+            <label style="display:flex;align-items:center;gap:6px"><input id="branchWeak" type="radio" name="branch" value="weak" checked> <span class="muted">Weak</span></label>
+            <label style="display:flex;align-items:center;gap:6px"><input id="branchStrong" type="radio" name="branch" value="strong"> <span class="muted">Strong</span></label>
+          </div>
+        </div>
+
+        <label>
+          Streamlines
+          <input id="streamCount" type="number" min="3" max="21" value="9" step="2">
+        </label>
+
+        <label style="display:flex;align-items:center;gap:8px">
+          <input id="showControl" type="checkbox" /> <span class="muted">Show control points</span>
+        </label>
+
+        <button id="drawBtn">Draw</button>
+      </div>
+    </header>
+
+    <div class="svg-wrap" style="margin-top:12px">
+      <svg id="svg" viewBox="0 0 1100 560" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Oblique shock diagram">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#1f6fb2"></path>
+          </marker>
+        </defs>
+
+        <g id="grid" opacity="0.08" stroke="#9fb3c6" stroke-width="0.5"></g>
+        <g id="streamlines" transform="translate(40,280)"></g>
+        <g id="shock" transform="translate(40,280)"></g>
+        <g id="labels" transform="translate(40,280)"></g>
+        <g id="debug" transform="translate(40,280)"></g>
+      </svg>
+
+      <div class="legend" aria-hidden="true">
+        <div><span class="sw flow"></span> <span class="muted">Streamlines</span></div>
+        <div><span class="sw shock"></span> <span class="muted">Shock line</span></div>
+      </div>
+      <div class="note">Streamlines are drawn upstream and downstream, but none are spawned below the lowest point of the shock.</div>
+    </div>
+  </div>
+
+<script>
+/* DOM refs */
+const thetaRange = document.getElementById('thetaRange');
+const thetaNum = document.getElementById('thetaNum');
+const Minput = document.getElementById('M');
+const gammaInput = document.getElementById('gamma');
+const betaNum = document.getElementById('betaNum');
+const branchWeak = document.getElementById('branchWeak');
+const branchStrong = document.getElementById('branchStrong');
+const streamCountInput = document.getElementById('streamCount');
+const showControl = document.getElementById('showControl');
+const drawBtn = document.getElementById('drawBtn');
+
+const svg = document.getElementById('svg');
+const gridG = svg.getElementById('grid');
+const streamG = svg.getElementById('streamlines');
+const shockG = svg.getElementById('shock');
+const labelsG = svg.getElementById('labels');
+const debugG = svg.getElementById('debug');
+
+function deg2rad(d){ return d * Math.PI / 180; }
+function rad2deg(r){ return r * 180 / Math.PI; }
+function bindRangeNumber(rangeEl, numEl){ rangeEl.addEventListener('input', ()=>{ numEl.value = rangeEl.value; drawDiagram(); }); numEl.addEventListener('input', ()=>{ rangeEl.value = numEl.value; drawDiagram(); }); }
+bindRangeNumber(thetaRange, thetaNum);
+
+/* theta-beta-M relation */
+function thetaFromBeta(beta, M, gamma){
+  const sinb = Math.sin(beta);
+  const cos2b = Math.cos(2*beta);
+  const M2 = M*M;
+  const numerator = 2 * (1/Math.tan(beta)) * (M2 * sinb * sinb - 1);
+  const denominator = M2 * (gamma + cos2b) + 2;
+  return Math.atan(numerator / denominator);
+}
+
+/* solver: Newton + bisection */
+function solveBeta(M, theta, gamma, branch='weak'){
+  const tol = 1e-10, maxIter = 60;
+  const betaMin = Math.asin(1 / M) + 1e-8;
+  const betaMax = Math.PI/2 - 1e-8;
+
+  let thetaMax = 0;
+  for(let b = betaMin; b < betaMax; b += 1e-3) thetaMax = Math.max(thetaMax, thetaFromBeta(b, M, gamma));
+  if(theta > thetaMax + 1e-12) return {converged:false, message:"θ exceeds maximum for given M", thetaMax};
+
+  let beta = (branch === 'strong') ? (betaMin + betaMax) * 0.75 : (betaMin + betaMax) * 0.25;
+  for(let iter=0; iter<maxIter; iter++){
+    const f = theta - thetaFromBeta(beta, M, gamma);
+    if(Math.abs(f) < tol) return {beta, converged:true, iterations:iter};
+    const h = 1e-6;
+    const fplus = theta - thetaFromBeta(beta + h, M, gamma);
+    const fminus = theta - thetaFromBeta(beta - h, M, gamma);
+    const df = (fplus - fminus) / (2*h);
+    if(Math.abs(df) < 1e-12) break;
+    const betaNew = beta - f/df;
+    if(!isFinite(betaNew)) break;
+    beta = Math.min(betaMax, Math.max(betaMin, betaNew));
+  }
+
+  // bisection fallback
+  let a = betaMin, b = betaMax;
+  let fa = theta - thetaFromBeta(a, M, gamma);
+  let fb = theta - thetaFromBeta(b, M, gamma);
+  if(fa * fb > 0) return {converged:false, message:"No sign change for bisection", thetaMax};
+  for(let iter=0; iter<100; iter++){
+    const m = 0.5*(a+b);
+    const fm = theta - thetaFromBeta(m, M, gamma);
+    if(Math.abs(fm) < 1e-10) return {beta:m, converged:true, iterations:iter+maxIter};
+    if(fa * fm < 0){ b = m; fb = fm; } else { a = m; fa = fm; }
+  }
+  return {beta:0.5*(a+b), converged:false, message:"Bisection reached max iterations"};
+}
+
+/* helpers */
+function clearGroups(){ [gridG, streamG, shockG, labelsG, debugG].forEach(g => { while(g.firstChild) g.removeChild(g.firstChild); }); }
+function drawGrid(){
+  const width = 1000, step = 40;
+  for(let x=0;x<=width;x+=step){
+    const line = document.createElementNS('http://www.w3.org/2000/svg','line');
+    line.setAttribute('x1', x); line.setAttribute('y1', -280);
+    line.setAttribute('x2', x); line.setAttribute('y2', 280);
+    gridG.appendChild(line);
+  }
+  for(let y=-280;y<=280;y+=step){
+    const line = document.createElementNS('http://www.w3.org/2000/svg','line');
+    line.setAttribute('x1', 0); line.setAttribute('y1', y);
+    line.setAttribute('x2', width); line.setAttribute('y2', y);
+    gridG.appendChild(line);
+  }
+}
+
+/* main draw */
+function drawDiagram(){
+  clearGroups();
+  drawGrid();
+
+  const thetaDeg = parseFloat(thetaNum.value) || 10;
+  const M = parseFloat(Minput.value) || 2.5;
+  const gamma = parseFloat(gammaInput.value) || 1.4;
+  const streamCount = Math.max(3, Math.min(21, parseInt(streamCountInput.value,10) || 9));
+  const theta = deg2rad(thetaDeg);
+
+  // compute beta
+  const branch = branchStrong.checked ? 'strong' : 'weak';
+  const sol = solveBeta(M, theta, gamma, branch);
+  let betaDeg = 30;
+  if(!sol.converged){
+    const msg = document.createElementNS('http://www.w3.org/2000/svg','text');
+    msg.setAttribute('x', 520); msg.setAttribute('y', -220);
+    msg.setAttribute('class','muted'); msg.setAttribute('text-anchor','middle');
+    msg.textContent = sol.message + (sol.thetaMax ? ` (θ_max ≈ ${rad2deg(sol.thetaMax).toFixed(2)}°)` : '');
+    labelsG.appendChild(msg);
+    betaDeg = parseFloat(betaNum.value) || 30;
+  } else {
+    betaDeg = rad2deg(sol.beta);
+    betaNum.value = betaDeg.toFixed(3);
+  }
+  const beta = deg2rad(betaDeg);
+
+  // geometry
+  const originX = 220, originY = 0;
+  const shockLen = 900;
+  const shockAngle = -beta;
+  const tx = Math.cos(shockAngle), ty = Math.sin(shockAngle);
+  const shockX2 = originX + shockLen * tx;
+  const shockY2 = originY + shockLen * ty;
+
+  // draw shock
+  const shockLine = document.createElementNS('http://www.w3.org/2000/svg','line');
+  shockLine.setAttribute('x1', originX); shockLine.setAttribute('y1', originY);
+  shockLine.setAttribute('x2', shockX2); shockLine.setAttribute('y2', shockY2);
+  shockLine.setAttribute('stroke', '#d9534f'); shockLine.setAttribute('stroke-width', 3);
+  shockLine.setAttribute('stroke-linecap','round');
+  shockG.appendChild(shockLine);
+
+  // compute lowest (max) y of shock segment in group coords (positive down)
+  const shockMinY = Math.min(originY, shockY2);
+  const shockMaxY = Math.max(originY, shockY2);
+
+  // streamlines: spawn only if upstream y is above or equal to shockMaxY (i.e., not below lowest point)
+  const spacing = 22;
+  const startX = -40;
+  const downstreamLen = 420;
+
+  for (let i = 0; i < streamCount; i++) {
+    const y = (i - Math.floor(streamCount / 2)) * spacing;
+    // skip any streamline whose upstream y is below the lowest point of the shock
+    if (y > shockMaxY) continue;
+
+    const upstreamX = Math.max(startX, -200);
+
+    // compute intersection param t along shock: (originX,originY) + t*(tx,ty)
+    let tIntersect;
+    if (Math.abs(ty) < 1e-9) {
+      // nearly horizontal shock: set intersection near origin
+      tIntersect = 20;
+    } else {
+      tIntersect = (y - originY) / ty;
+    }
+    // clamp t to [0, shockLen] so intersection lies on drawn shock segment
+    tIntersect = Math.max(0, Math.min(shockLen, tIntersect));
+    const xIntersect = originX + tIntersect * tx;
+    const yIntersect = originY + tIntersect * ty;
+
+    // ensure intersection is to the right of upstream start
+    const minIntersectX = upstreamX + 6;
+    if (xIntersect <= minIntersectX) {
+      // draw a short upstream segment and skip downstream
+      const stopX = upstreamX + 6;
+      const pathUp = `M ${upstreamX} ${y} L ${stopX} ${y}`;
+      appendStreamPath(pathUp);
+      if (showControl.checked) drawDebugPoint(xIntersect, yIntersect);
+      continue;
+    }
+
+    // upstream segment (ends at shock intersection)
+    const pathUp = `M ${upstreamX} ${y} L ${xIntersect} ${y}`;
+    appendStreamPath(pathUp);
+
+    // downstream: deflect by -theta and draw only if downstream start is not below shockMaxY
+    const downstreamDir = -theta; // rotate rightward by -theta
+    let dirX = Math.cos(downstreamDir), dirY = Math.sin(downstreamDir);
+    const mag = Math.hypot(dirX, dirY) || 1; dirX /= mag; dirY /= mag;
+
+    // if the immediate downstream point would be below the shock's lowest point, skip downstream
+    const smallStep = 6;
+    const testY = yIntersect + dirY * smallStep;
+    if (testY > shockMaxY) {
+      // skip downstream drawing to avoid lines below shock
+      if (showControl.checked) drawDebugPoint(xIntersect, yIntersect);
+      continue;
+    }
+
+    // place both control points ahead of intersection along downstream direction (prevents folding)
+    const segLen = Math.max(1, Math.hypot(xIntersect - upstreamX, yIntersect - y));
+    const ctrlForward = Math.min(80, Math.max(12, segLen * 0.25));
+    const ctrlForward2 = Math.min(140, ctrlForward * 2.0);
+    const c1x = xIntersect + ctrlForward * dirX;
+    const c1y = yIntersect + ctrlForward * dirY;
+    const c2x = xIntersect + ctrlForward2 * dirX;
+    const c2y = yIntersect + ctrlForward2 * dirY;
+
+    const xDown2 = xIntersect + downstreamLen * dirX;
+    const yDown2 = yIntersect + downstreamLen * dirY;
+
+    // ensure downstream path does not start below shockMaxY; if it does, shorten downstreamLen
+    let finalXDown = xDown2, finalYDown = yDown2;
+    if (yIntersect > shockMaxY) {
+      // already below shock (shouldn't happen due to spawn check), skip
+    } else if (finalYDown > shockMaxY) {
+      // compute t to reach shockMaxY along downstream direction and clamp
+      const dy = shockMaxY - yIntersect;
+      const t = dy / dirY;
+      finalXDown = xIntersect + t * dirX;
+      finalYDown = shockMaxY;
+    }
+
+    // cubic path that crosses the shock and continues downstream (but not below shockMaxY)
+    const pathFull = `M ${upstreamX} ${y} L ${xIntersect} ${y} C ${c1x} ${c1y} ${c2x} ${c2y} ${finalXDown} ${finalYDown}`;
+    appendStreamPath(pathFull);
+
+    if (showControl.checked) {
+      drawDebugPoint(xIntersect, yIntersect);
+      drawDebugPoint(c1x, c1y, '#0b74de');
+      drawDebugPoint(c2x, c2y, '#0b74de');
+      drawDebugArrow(xIntersect, yIntersect, dirX, dirY);
+    }
+  }
+
+  // annotations
+  const ann = labelsG;
+  const arcR = 60;
+  const arcStartX = originX + arcR * Math.cos(0);
+  const arcStartY = originY + arcR * Math.sin(0);
+  const arcEndX = originX + arcR * Math.cos(shockAngle);
+  const arcEndY = originY + arcR * Math.sin(shockAngle);
+  const arcPath = `M ${arcStartX} ${arcStartY} A ${arcR} ${arcR} 0 0 0 ${arcEndX} ${arcEndY}`;
+  const arc = document.createElementNS('http://www.w3.org/2000/svg','path');
+  arc.setAttribute('d', arcPath); arc.setAttribute('stroke','#333'); arc.setAttribute('stroke-width',1.2); arc.setAttribute('fill','none');
+  ann.appendChild(arc);
+  const betaLabel = document.createElementNS('http://www.w3.org/2000/svg','text');
+  betaLabel.setAttribute('x', originX + arcR * Math.cos(shockAngle/2) + 6);
+  betaLabel.setAttribute('y', originY + arcR * Math.sin(shockAngle/2) - 6);
+  betaLabel.setAttribute('class','muted'); betaLabel.textContent = `β ${betaDeg.toFixed(3)}°`;
+  ann.appendChild(betaLabel);
+
+  const thetaLabel = document.createElementNS('http://www.w3.org/2000/svg','text');
+  thetaLabel.setAttribute('x', 260); thetaLabel.setAttribute('y', 36);
+  thetaLabel.setAttribute('class','muted'); thetaLabel.textContent = `θ ${thetaDeg.toFixed(3)}°`;
+  ann.appendChild(thetaLabel);
+
+  const m1 = document.createElementNS('http://www.w3.org/2000/svg','text');
+  m1.setAttribute('x', 60); m1.setAttribute('y', -240);
+  m1.setAttribute('class','muted'); m1.textContent = `M = ${M.toFixed(2)}`;
+  ann.appendChild(m1);
+  const gLabel = document.createElementNS('http://www.w3.org/2000/svg','text');
+  gLabel.setAttribute('x', 980); gLabel.setAttribute('y', -240);
+  gLabel.setAttribute('class','muted'); gLabel.textContent = `γ = ${gamma.toFixed(2)}`;
+  ann.appendChild(gLabel);
+}
+
+/* helpers to append path and debug markers */
+function appendStreamPath(d){
+  const p = document.createElementNS('http://www.w3.org/2000/svg','path');
+  p.setAttribute('d', d);
+  p.setAttribute('fill', 'none');
+  p.setAttribute('stroke', '#1f6fb2');
+  p.setAttribute('stroke-width', 2);
+  p.setAttribute('marker-end', 'url(#arrow)');
+  streamG.appendChild(p);
+}
+function drawDebugPoint(x,y,color='#111'){
+  const c = document.createElementNS('http://www.w3.org/2000/svg','circle');
+  c.setAttribute('cx', x); c.setAttribute('cy', y); c.setAttribute('r', 3); c.setAttribute('fill', color);
+  debugG.appendChild(c);
+}
+function drawDebugArrow(x,y,dx,dy){
+  const arrowLen = 36;
+  const l = document.createElementNS('http://www.w3.org/2000/svg','line');
+  l.setAttribute('x1', x); l.setAttribute('y1', y);
+  l.setAttribute('x2', x + dx*arrowLen); l.setAttribute('y2', y + dy*arrowLen);
+  l.setAttribute('stroke', '#111'); l.setAttribute('stroke-width', 1.2); l.setAttribute('marker-end','url(#arrow)');
+  debugG.appendChild(l);
+}
+
+/* events */
+drawBtn.addEventListener('click', drawDiagram);
+[thetaRange, thetaNum, Minput, gammaInput, streamCountInput, showControl, branchWeak, branchStrong].forEach(el=>{
+  el.addEventListener('input', drawDiagram);
+});
+
+/* initial draw */
+drawDiagram();
+
+
+const spacing = 20;
+const startX = -40;
+const downStreamLen = 420;
+
+const streamCount = 9;
+
+for (let i = 0; i <= streamCount; i++) {
+  const y = (i - streamCount) * spacing - 22;
+
+  const upstreamX = Math.max(startX, -200);
+
+  // compute intersection t along fan ray; check sin, not cos
+  let tIntersect1;
+  if (Math.abs(Math.sin(fanAngle1)) < 1e-9) {
+    tIntersect1 = 20; // fallback if ray is nearly horizontal
+  } else {
+    tIntersect1 = (y - originY) / Math.sin(fanAngle1);
+  }
+
+  // clamp tIntersect to be between 0 and fanLen
+  tIntersect1 = Math.max(0, Math.min(fanLen, tIntersect1));
+
+  const xIntersect1 = originX + tIntersect1 * Math.cos(fanAngle1);
+  const yIntersect1 = originY + tIntersect1 * Math.sin(fanAngle1);
+
+  // ensure intersection is to the right of upstream start
+  const minIntersectX1 = upstreamX + 6;
+  if (xIntersect1 <= minIntersectX1) {
+    // draw a short upstream segment and skip downstream/arc
+    const stopX = upstreamX + 6;
+    const pathUpShort = `M ${upstreamX} ${y} L ${stopX} ${y}`;
+    appendStreamPath(pathUpShort);
+    continue; // important: skip the rest for this streamline
+  }
+
+  // upstream segment (ends at shock intersection)
+  const pathUp = `M ${upstreamX} ${y} L ${xIntersect1} ${y}`;
+  appendStreamPath(pathUp);
+
+  // radius: distance from origin to the horizontal line y (always positive)
+  const r = Math.abs(y - originY);
+
+  // compute arc endpoints on the circle of radius r centered at origin
+  const arcStartX = originX + r * Math.cos(fanAngle1);
+  const arcStartY = originY + r * Math.sin(fanAngle1);
+  const arcEndX = originX + r * Math.cos(fanAngle2);
+  const arcEndY = originY + r * Math.sin(fanAngle2);
+
+  // choose sweep flag so arc goes the shorter way between angles
+  // if fanAngle2 > fanAngle1 we want sweep=1 (clockwise) or 0 depending on coordinate system;
+  // here we compute delta and pick sweep accordingly
+  let delta = (fanAngle2 - fanAngle1) % (2 * Math.PI);
+  if (delta < 0) delta += 2 * Math.PI;
+  const largeArcFlag = delta > Math.PI ? 1 : 0;
+  const sweepFlag = 1; // try 1; flip to 0 if arc goes the wrong direction in your coordinate system
+
+  const originObj = { originX: originX, originY: originY };
+
+  // Use absolute radius values in the arc command
+  const arcPath = `M ${arcStartX} ${arcStartY} A ${r} ${r} 0 ${largeArcFlag} ${sweepFlag} ${arcEndX} ${arcEndY}`;
+  appendStreamPath(arcPath, true, false, originObj);
+}
+
+</script>
+</body>
+</html>
+
+
